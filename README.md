@@ -16,4 +16,17 @@ Map tiles come from OpenStreetMap and are kept for 30 days in `%LOCALAPPDATA%\Ph
 
 Size, margin and largest zoom are constants at the top of `photomap.py`.
 
+## All photos in the browser
+
+    photomap-browser "D:\Photos"
+
+Shows the photos of a folder and all its subfolders on one map in your browser. Photos taken close together form a circle with their number; zoom in to split it, click it to see the photos.
+
+- The first time, every photo has to be read. The map fills in meanwhile, and you can stop and continue later. After that the map opens at once, and only new and changed photos are read, at every start and with **Check now**.
+- Without a folder it opens the last one, or asks for it.
+- A photo without a location borrows it from the nearest photo in the same folder taken at most 15 minutes apart. These photos are marked "approximate", and circles with only such photos are hollow.
+- The photos are never changed. The database and previews are in `%LOCALAPPDATA%\PhotoMap`; delete that folder to start from scratch.
+- Only your computer can open the page. OpenStreetMap sees which area you look at, never the photos.
+- The program ends by itself about 5 minutes after the page is closed.
+
 Tests: `.venv\Scripts\python -m unittest discover tests`
