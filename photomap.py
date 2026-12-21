@@ -6,6 +6,7 @@ import sys
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
@@ -27,10 +28,21 @@ TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 USER_AGENT = "PhotoMap/1.0 (personal photo album map script)"
 CREDIT = "\u00a9 OpenStreetMap contributors"
 GPS_IFD = 0x8825
+EXIF_IFD = 0x8769
+DATE_TIME_ORIGINAL = 0x9003
 
 
 class MapError(Exception):
     """A problem to report to the user without a stack trace."""
+
+
+class CannotOpen(Exception):
+    """The file could not be read now (network, lock); it may be fine later."""
+
+
+class PhotoInfo(NamedTuple):
+    taken: datetime | None
+    location: tuple[float, float] | None
 
 
 class View(NamedTuple):
@@ -50,10 +62,8 @@ def _degrees(dms, ref, negative_ref):
     return -value if ref.strip("\0 ").upper() == negative_ref else value
 
 
-def read_location(path):
-    """Returns (lat, lon), or None if the photo has no usable location."""
-    with Image.open(path) as image:
-        gps = image.getexif().get_ifd(GPS_IFD)
+def _location(exif):
+    gps = exif.get_ifd(GPS_IFD)
     try:
         lat = _degrees(gps[2], gps[1], "S")
         lon = _degrees(gps[4], gps[3], "W")
@@ -65,6 +75,34 @@ def read_location(path):
     if abs(lat) > 90 or abs(lon) > 180:
         return None
     return lat, lon
+
+
+def _taken(exif):
+    text = exif.get_ifd(EXIF_IFD).get(DATE_TIME_ORIGINAL)
+    if isinstance(text, bytes):
+        text = text.decode("ascii", "ignore")
+    try:
+        return datetime.strptime(text.strip("\0 "), "%Y:%m:%d %H:%M:%S")
+    except (AttributeError, ValueError):
+        return None
+
+
+def read_location(path):
+    """Returns (lat, lon), or None if the photo has no usable location."""
+    with Image.open(path) as image:
+        return _location(image.getexif())
+
+
+def read_photo(path):
+    """Returns PhotoInfo; raises CannotOpen, or another exception for a damaged photo."""
+    try:
+        with Image.open(path) as image:
+            exif = image.getexif()
+            return PhotoInfo(_taken(exif), _location(exif))
+    except OSError as error:
+        if error.errno is None:  # Pillow's own errors: not a photo, truncated
+            raise
+        raise CannotOpen(f"Cannot open {path}: {error}") from error
 
 
 def scan_folder(folder):
