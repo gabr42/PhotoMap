@@ -29,4 +29,12 @@ Shows the photos of a folder and all its subfolders on one map in your browser. 
 - Only your computer can open the page. OpenStreetMap sees which area you look at, never the photos.
 - The program ends by itself about 5 minutes after the page is closed.
 
+### For others, without Python
+
+`build.cmd` makes `dist/PhotoMap.zip`: unzip it and start `PhotoMap.exe`. Windows may warn that the program is not signed. The zip contains GPL parts (the HEIC library); its `licences` folder must stay with it.
+
+## Development
+
 Tests: `.venv\Scripts\python -m unittest discover tests`
+
+PhotoMap is under the MIT licence, see `LICENSE`.

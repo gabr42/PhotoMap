@@ -1,0 +1,30 @@
+PhotoMap - licences
+===================
+
+PhotoMap itself: MIT, see PhotoMap.txt.
+Source code: https://github.com/gabr42/PhotoMap
+
+This package also contains the programs below. Because it includes x265, which
+is under the GNU GPL version 2 or later, the package as a whole may be passed on
+under the terms of the GNU GPL. Keep this folder with it when you do.
+
+Component           Licence                     Source code
+------------------  --------------------------  ------------------------------------------------
+Python              PSF, see Python.txt         https://www.python.org/downloads/source/
+Tcl/Tk              see tcl-tk.txt               https://www.tcl-lang.org/software/tcltk/
+Pillow              MIT-CMU                     https://github.com/python-pillow/Pillow
+pillow-heif         BSD-3-Clause                https://github.com/bigcat88/pillow_heif
+libheif             LGPL 3, see lgpl-3.0.txt    https://github.com/strukturag/libheif
+libde265            LGPL 3, see lgpl-3.0.txt    https://github.com/strukturag/libde265
+x265                GPL 2, see gpl-2.0.txt      https://github.com/Multicorewareinc/x265
+MinGW-w64 runtime   GPL 3 with the GCC runtime  https://sourceforge.net/p/mingw-w64/
+                    exception; MIT and BSD
+Leaflet             BSD-2-Clause                https://github.com/Leaflet/Leaflet
+Leaflet.markercluster  MIT                      https://github.com/Leaflet/Leaflet.markercluster
+PyInstaller (start  GPL 2 with an exception     https://github.com/pyinstaller/pyinstaller
+program)            for packaged programs
+
+The exact versions of the HEIC libraries, with links to their sources, are in
+pillow_heif-LICENSES_bundled.txt.
+
+Map data: (c) OpenStreetMap contributors, https://www.openstreetmap.org/copyright
