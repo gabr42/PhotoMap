@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PhotoMap</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/web/vendor/leaflet.css">
+<link rel="stylesheet" href="/web/vendor/MarkerCluster.css">
+<link rel="stylesheet" href="/web/map.css">
+</head>
+<body>
+<main>
+  <div id="map"></div>
+  <div id="status">
+    <div id="counts"></div>
+    <div><span id="state">Starting...</span>
+      <button id="check" type="button">Check now</button>
+      <button id="folder" type="button">Folder...</button></div>
+  </div>
+  <div id="dead" role="alert" hidden>PhotoMap is not running. Start it again.</div>
+</main>
+<aside id="panel" hidden>
+  <header><div><strong id="panel-title"></strong> <span class="quiet">newest first</span></div>
+    <button id="panel-close" type="button" title="Close" aria-label="Close">&times;</button></header>
+  <div id="panel-body"></div>
+</aside>
+<dialog id="viewer">
+  <button id="viewer-close" type="button" title="Close (Esc)" aria-label="Close">&times;</button>
+  <button id="previous" type="button" title="Previous" aria-label="Previous">&lsaquo;</button>
+  <figure><img id="large" alt=""><div id="large-error" hidden>This photo cannot be shown.</div>
+    <figcaption id="caption"></figcaption></figure>
+  <button id="next" type="button" title="Next" aria-label="Next">&rsaquo;</button>
+</dialog>
+<script src="/web/vendor/leaflet.js"></script>
+<script src="/web/vendor/leaflet.markercluster.js"></script>
+<script src="/web/map.js"></script>
+</body>
+</html>
