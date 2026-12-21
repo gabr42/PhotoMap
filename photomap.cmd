@@ -15,6 +15,19 @@ if not exist "%PY%" py -3 -m venv "%HERE%.venv" || goto failed
 copy /y "%HERE%requirements.txt" "%STAMP%" >nul
 
 :run
+rem Explorer does not quote a dropped folder like R&B, and cmd then cuts the name.
+rem It is still whole in cmdcmdline. After it "exit" is needed: "exit /b" would run B as a command.
+setlocal EnableDelayedExpansion
+set "DROPPED=!cmdcmdline:*%~nx0=!"
+if defined DROPPED set "DROPPED=!DROPPED:"=!"
+if defined DROPPED if "!DROPPED:~0,1!"==" " set "DROPPED=!DROPPED:~1!"
+if defined DROPPED if not exist "!DROPPED!\" set "DROPPED="
+if defined DROPPED (
+  "!PY!" "!HERE!photomap.py" "!DROPPED!"
+  if errorlevel 1 pause & exit 1
+  exit 0
+)
+setlocal DisableDelayedExpansion
 "%PY%" "%HERE%photomap.py" %*
 if errorlevel 1 goto failed
 exit /b 0

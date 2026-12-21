@@ -1,6 +1,8 @@
 import contextlib
+import http.cookiejar
 import json
 import os
+import socket
 import threading
 import time
 import unittest
@@ -71,7 +73,8 @@ class Page:
     """Polls the program like an open page."""
 
     def __init__(self, url):
-        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
+        self.cookies = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.cookies))
         self.opener.open(url, timeout=5).close()
         self.base = url.split("/?")[0]
         self.stop = threading.Event()
@@ -179,6 +182,20 @@ class MainTests(AppCase):
         self.answers = [str(self.album)]
         with self.running() as page:
             self.assertEqual(page.status()["folder"], str(self.album))
+
+    def test_sleeping_page_keeps_the_program_running(self):
+        with self.running(str(self.album)) as page:
+            cookie = next(iter(page.cookies))
+            host = page.base.removeprefix("http://")
+            line = socket.create_connection(host.split(":"), timeout=5)
+            self.addCleanup(line.close)
+            line.sendall((f"GET /api/page HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\n"
+                          "Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: eA==\r\n"
+                          f"Cookie: {cookie.name}={cookie.value}\r\n\r\n").encode())
+            page.close()    # no more questions
+            time.sleep(app.QUIET_TICKS * app.TICK_SECONDS * 3)
+            self.assertEqual(page.status()["folder"], str(self.album))
+            line.close()
 
     def test_folder_button(self):
         self.answers = [str(self.other), None]

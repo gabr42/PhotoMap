@@ -12,10 +12,10 @@ import webbrowser
 from pathlib import Path
 
 from browser.index import database_path
-from browser.server import Server, Session
+from browser.server import LOG_NAME, Server, Session
 
 TICK_SECONDS = 10
-QUIET_TICKS = 30        # 5 minutes; an open page asks at least once a minute
+QUIET_TICKS = 30        # 5 minutes
 START_TIMEOUT = 15      # for a copy that is just starting or ending
 log = logging.getLogger(__name__)
 open_page = webbrowser.open
@@ -103,7 +103,7 @@ class App:
                 folder = ask_folder(self.session.root)
                 if folder:
                     self.open_folder(folder)
-            seen = server.seen.is_set() or picking
+            seen = server.seen.is_set() or picking or server.open_pages > 0
             server.seen.clear()
             if timer.tick(seen, self.session.checking):
                 return
@@ -191,7 +191,7 @@ def _run(argv, data_dir):
 def main(argv):
     data_dir = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "PhotoMap"
     data_dir.mkdir(parents=True, exist_ok=True)
-    handler = logging.handlers.RotatingFileHandler(data_dir / "photomap.log", maxBytes=1_000_000,
+    handler = logging.handlers.RotatingFileHandler(data_dir / LOG_NAME, maxBytes=1_000_000,
                                                    backupCount=1, encoding="utf-8", delay=True)
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     root = logging.getLogger()
@@ -200,7 +200,7 @@ def main(argv):
         return _run(argv, data_dir)
     except Exception as error:
         log.exception("PhotoMap failed")
-        show_error(f"PhotoMap cannot run: {error}\n\nDetails: {data_dir / 'photomap.log'}")
+        show_error(f"PhotoMap cannot run: {error}\n\nDetails: {data_dir / LOG_NAME}")
         return 1
     finally:
         root.removeHandler(handler)

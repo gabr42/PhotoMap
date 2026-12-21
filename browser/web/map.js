@@ -132,15 +132,23 @@ function showStatus(s) {
     checking: s.total ? `Reading photos: ${number(s.done)} of ${number(s.total)}` : "Checking for changes...",
     idle: "Up to date",
     offline: "The photo folder cannot be reached. Showing the saved map.",
-    failed: "The check failed, see photomap.log."
+    failed: `The check failed, see ${s.log}`
   }[s.state];
   $("check").disabled = s.state === "checking";
   $("folder").title = s.folder;
   document.title = "PhotoMap - " + s.folder;
 }
 
+// A tab that the browser puts to sleep asks nothing, but keeps this connection.
+// Without it the program would end, thinking that the page is closed.
+let line = null;
+function keepLine() {
+  if (!line || line.readyState > WebSocket.OPEN) line = new WebSocket(`ws://${location.host}/api/page`);
+}
+
 async function poll() {
   const status = await request("/api/status");
+  keepLine();
   if (status.folder !== shownFolder) {
     shownFolder = status.folder;
     shownVersion = null;

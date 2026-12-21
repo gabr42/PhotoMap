@@ -1,10 +1,13 @@
 """The web server behind the map page. Only for this computer, only with the key."""
+import base64
+import hashlib
 import json
 import logging
 import math
 import os
 import secrets
 import threading
+from contextlib import contextmanager
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,6 +20,8 @@ from browser.previews import Previews
 WEB_DIR = Path(__file__).resolve().parent / "web"
 TILE_HOST = "https://tile.openstreetmap.org"
 MAX_BODY = 10_000_000
+LOG_NAME = "photomap.log"
+WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"     # RFC 6455
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".png": "image/png"}
 HEADERS = {
@@ -34,7 +39,9 @@ class Session:
 
     def __init__(self, root, data_dir):
         self.root = root
+        self._log_path = str(Path(data_dir) / LOG_NAME)
         path = database_path(data_dir, root)
+        self._tag = path.stem[:12] + "-"    # ids repeat between folders, this does not
         self.index = Index(path)
         self.previews = Previews(Path(data_dir) / "previews" / path.stem)
         self._lock = threading.Lock()
@@ -81,8 +88,13 @@ class Session:
         view = self.index.get_setting("view")
         return {"state": state, "done": done, "total": total, **self.index.counts(),
                 "failed_folders": self._skipped[0], "online": self._skipped[1],
-                "version": self.index.version, "folder": self.root,
+                "version": self.index.version, "folder": self.root, "log": self._log_path,
                 "view": json.loads(view) if view else None}
+
+    def points(self):
+        version = self.index.version    # read first: at worst the page loads once more
+        return {"version": version, "photos": [(id, lat, lon, int(near))
+                                               for id, lat, lon, near in self.index.points()]}
 
     def details(self, ids):
         photos = self.index.get_many(ids)
@@ -94,11 +106,14 @@ class Session:
         photos.sort(key=lambda p: (latest[p.folder], p.folder), reverse=True)
         return [{"id": p.id, "folder": p.folder, "name": p.name,
                  "taken": p.taken.isoformat() if p.taken else None,
-                 "approximate": p.location is None, "v": str(p.mtime_ns)} for p in photos]
+                 "approximate": p.location is None, "v": f"{self._tag}{p.mtime_ns}"} for p in photos]
 
-    def image(self, id, small):
-        """Returns (data, content type), or None if there is no such readable photo."""
-        photo = self.index.get(id)
+    def image(self, id, v, small):
+        """Returns (data, content type), or None if there is no such readable photo.
+
+        v comes from details(). A page of another folder has another one and gets nothing.
+        """
+        photo = self.index.get(id) if v.startswith(self._tag) else None
         if photo is None:
             return None
         path = os.path.join(self.root, photo.folder, photo.name)
@@ -173,6 +188,32 @@ class _Handler(BaseHTTPRequestHandler):
                 return True
         return False
 
+    def _ask_session(self, question):
+        session = self.app.session
+        try:
+            return question(session)
+        except Exception:
+            if session is self.app.session:
+                raise
+            return question(self.app.session)   # the folder was changed and the old one closed
+
+    def _wait_for_page_end(self):
+        """Holds a WebSocket. It ends with the page, but not when the browser puts a tab to sleep."""
+        key = self.headers.get("Sec-WebSocket-Key")
+        if self.headers.get("Upgrade", "").lower() != "websocket" or not key:
+            self._send(400)
+            return
+        self.close_connection = True
+        accept = base64.b64encode(hashlib.sha1((key + WEBSOCKET_GUID).encode()).digest()).decode()
+        with self.server.page_open():
+            self.send_response(101)
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", accept)
+            self.end_headers()
+            self.connection.settimeout(None)
+            self.rfile.read(1)      # the page sends nothing, so this is its goodbye or the end
+
     def do_GET(self):
         url = urlsplit(self.path)
         key = parse_qs(url.query).get("key")
@@ -187,17 +228,17 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self.server.seen.set()
         path = unquote(url.path)
-        session = self.app.session
         if path == "/api/status":
-            self._send_json(session.status())
+            self._send_json(self._ask_session(lambda session: session.status()))
         elif path == "/api/photos":
-            version = session.index.version     # read first: at worst the page loads once more
-            photos = [(id, lat, lon, int(near)) for id, lat, lon, near in session.index.points()]
-            self._send_json({"version": version, "photos": photos})
+            self._send_json(self._ask_session(lambda session: session.points()))
+        elif path == "/api/page":
+            self._wait_for_page_end()
         elif path.startswith(("/preview/", "/photo/")):
             _, kind, id = path.split("/", 2)
-            image = session.image(int(id), kind == "preview") if id.isascii() and id.isdigit() \
-                and len(id) < 19 else None
+            v = parse_qs(url.query).get("v", [""])[0]
+            image = self._ask_session(lambda session: session.image(int(id), v, kind == "preview")) \
+                if id.isascii() and id.isdigit() and len(id) < 19 else None
             if image:
                 self._send(200, *image, Cache_Control="private, max-age=31536000, immutable")
             else:
@@ -257,6 +298,21 @@ class _HTTPServer(ThreadingHTTPServer):
     allow_reuse_address = False     # on Windows it would let another program take the port
     daemon_threads = True
 
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.open_pages = 0
+        self._pages_lock = threading.Lock()
+
+    @contextmanager
+    def page_open(self):
+        with self._pages_lock:
+            self.open_pages += 1
+        try:
+            yield
+        finally:
+            with self._pages_lock:
+                self.open_pages -= 1
+
     def handle_error(self, request, client_address):
         log.debug("Request failed", exc_info=True)   # mostly pages closed while loading
 
@@ -274,6 +330,10 @@ class Server:
         self.url = f"http://127.0.0.1:{self._http.server_port}/?key={self._http.key}"
         self._thread = threading.Thread(target=self._http.serve_forever, args=(0.05,),
                                         name="server", daemon=True)
+
+    @property
+    def open_pages(self):
+        return self._http.open_pages
 
     def start(self):
         self._thread.start()

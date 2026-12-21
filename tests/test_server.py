@@ -1,5 +1,6 @@
 import http.client
 import json
+import socket
 import threading
 import time
 import unittest
@@ -25,6 +26,22 @@ class FakeApp:
 
     def open_folder(self, path):
         self.opened.append(path)
+
+
+class ChangingApp(FakeApp):
+    """The folder changes just after a request took the old session."""
+
+    def __init__(self, old, new):
+        self.sessions = [old, new]
+        super().__init__(new)
+
+    @property
+    def session(self):
+        return self.sessions.pop(0) if len(self.sessions) > 1 else self.sessions[0]
+
+    @session.setter
+    def session(self, value):
+        pass
 
 
 class ServerCase(TempDirCase):
@@ -145,19 +162,30 @@ class ContentTests(ServerCase):
         detail, = self.get_json("POST", "/api/details", {"ids": [near.id]})
         self.assertTrue(detail["approximate"])
 
+    def image_url(self, kind, photo):
+        detail, = self.session.details([photo.id])
+        return f"/{kind}/{photo.id}?v={detail['v']}"
+
     def test_images_with_odd_names(self):
         photo = next(p for p in self.session.index.all() if p.folder == self.odd)
-        response, data = self.ask("GET", f"/photo/{photo.id}?v={photo.mtime_ns}")
+        response, data = self.ask("GET", self.image_url("photo", photo))
         self.assertEqual((response.status, response.headers["Content-Type"]), (200, "image/jpeg"))
         self.assertEqual(data, (self.root / photo.folder / photo.name).read_bytes())
-        self.assertEqual(self.ask("GET", f"/preview/{photo.id}")[0].status, 200)
+        self.assertEqual(self.ask("GET", self.image_url("preview", photo))[0].status, 200)
 
     def test_vanished_photo_is_404(self):
         photo = self.session.index.all()[0]
         (self.root / photo.folder / photo.name).unlink()
         for kind in ("photo", "preview"):
             with self.assertLogs(level="WARNING"):
-                self.assertEqual(self.ask("GET", f"/{kind}/{photo.id}")[0].status, 404)
+                self.assertEqual(self.ask("GET", self.image_url(kind, photo))[0].status, 404)
+
+    def test_image_of_a_photo_changed_meanwhile_is_shown(self):
+        photo = self.session.index.all()[0]
+        url = self.image_url("photo", photo)
+        make_photo(self.root / photo.folder / photo.name, 45.5, 13.5, T0, size=(80, 80))
+        self.check()
+        self.assertEqual(self.ask("GET", url)[0].status, 200)
 
     def test_actions(self):
         self.assertEqual(self.ask("POST", "/api/pick-folder", {})[0].status, 204)
@@ -177,6 +205,72 @@ class ContentTests(ServerCase):
         self.assertEqual(self.new_session().status()["view"], view)
 
 
+class PageLineTests(ServerCase):
+    """The connection that shows that a page is open, also when its tab sleeps."""
+
+    def open_line(self, cookie=None):
+        line = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        self.addCleanup(line.close)
+        line.sendall((f"GET /api/page HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n"
+                      "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+                      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                      f"Cookie: {cookie or self.cookie}\r\n\r\n").encode())
+        answer = b""
+        while b"\r\n\r\n" not in answer:
+            answer += line.recv(1000)
+        return line, answer.decode()
+
+    def wait_for_pages(self, count):
+        end = time.monotonic() + 5
+        while self.server.open_pages != count and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertEqual(self.server.open_pages, count)
+
+    def test_open_pages_are_counted(self):
+        first, answer = self.open_line()
+        self.assertTrue(answer.startswith("HTTP/1.1 101 "), answer)
+        self.assertIn("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", answer)  # RFC 6455
+        second, _ = self.open_line()
+        self.wait_for_pages(2)
+        first.close()
+        self.wait_for_pages(1)
+        second.sendall(b"\x88\x82\0\0\0\0\x03\xe9")     # the browser says goodbye
+        self.wait_for_pages(0)
+
+    def test_needs_the_key_and_a_websocket(self):
+        self.assertIn(" 403 ", self.open_line(f"photomap_{self.port}=wrong")[1])
+        self.assertEqual(self.ask("GET", "/api/page")[0].status, 400)
+        self.assertEqual(self.server.open_pages, 0)
+
+
+class FolderChangeTests(ServerCase):
+    def setUp(self):
+        super().setUp()
+        self.old = self.session
+        make_photo(self.dir / "other" / "b.jpg", 46.0, 14.5)
+        self.new = Session(str(self.dir / "other"), self.dir / "data")
+        self.addCleanup(self.new.close)
+        self.check(self.new)
+
+    def test_request_during_the_change_is_answered(self):
+        self.old.close()
+        for url, key, expected in (("/api/status", "folder", self.new.root),
+                                   ("/api/photos", "version", self.new.index.version)):
+            with self.subTest(url):
+                self.server._http.app = ChangingApp(self.old, self.new)
+                self.assertEqual(self.get_json("GET", url)[key], expected)
+
+    def test_old_page_never_gets_a_photo_of_the_new_folder(self):
+        id = self.new.index.all()[0].id
+        old, = self.old.details([id])
+        new, = self.new.details([id])
+        self.app.session = self.new
+        for kind in ("photo", "preview"):
+            self.assertEqual(self.ask("GET", f"/{kind}/{id}?v={old['v']}")[0].status, 404)
+            self.assertEqual(self.ask("GET", f"/{kind}/{id}")[0].status, 404)
+            self.assertEqual(self.ask("GET", f"/{kind}/{id}?v={new['v']}")[0].status, 200)
+
+
 class SessionTests(ServerCase):
     def test_offline_folder_keeps_photos(self):
         self.root.rename(self.dir / "elsewhere")
@@ -189,6 +283,7 @@ class SessionTests(ServerCase):
                 self.assertLogs(level="ERROR"):
             status = self.check()
         self.assertEqual(status["state"], "failed")
+        self.assertEqual(status["log"], str(self.dir / "data" / "photomap.log"))
 
     def test_second_check_is_ignored_and_close_waits(self):
         started, calls = threading.Event(), []

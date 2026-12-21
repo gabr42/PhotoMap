@@ -198,6 +198,22 @@ class ScanTests(TempDirCase):
         self.assertEqual(self.update().read, 600 - stored)
         self.assertEqual(len(self.index.all()), 600)
 
+    def test_stop_ends_the_listing(self):
+        self.photo("a/1.jpg")
+        self.photo("b/2.jpg")
+        self.update()
+        real, listed = os.scandir, []
+
+        def scandir(path):
+            listed.append(path)
+            self.stop.set()
+            return real(path)
+
+        with mock.patch.object(os, "scandir", scandir):
+            self.update()
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(set(self.by_name()), {"1.jpg", "2.jpg"})
+
     def test_progress(self):
         self.photo("a.jpg")
         self.photo("b.jpg")

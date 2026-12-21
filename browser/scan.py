@@ -20,6 +20,10 @@ class RootUnavailable(Exception):
     """The main folder cannot be listed; nothing may be concluded about its photos."""
 
 
+class Stopped(Exception):
+    """The listing is not complete; nothing may be concluded from it."""
+
+
 class Listing(NamedTuple):
     files: list
     failed_folders: set
@@ -74,12 +78,17 @@ def _list_folder(root, folder):
     return files, online, folders, None
 
 
-def list_files(root):
+def list_files(root, stop):
+    def list_next(folder):
+        if stop.is_set():
+            raise Stopped
+        return folder, *_list_folder(root, folder)
+
     listing = Listing([], set(), set())
     level = [""]
     with ThreadPoolExecutor(THREADS) as pool:
         while level:
-            results = pool.map(lambda folder: (folder, *_list_folder(root, folder)), level)
+            results = pool.map(list_next, level)
             level = []
             for folder, files, online, folders, error in results:
                 if error and not folder:
@@ -128,7 +137,10 @@ def _read(path):
 
 
 def update(root, index, progress, stop, on_dropped):
-    listing = list_files(root)
+    try:
+        listing = list_files(root, stop)
+    except Stopped:
+        return Result(0, 0, 0, 0, 0, 0, 0)
     known = {(p.folder, p.name): p for p in index.all()}
     if known and not listing.files and not listing.failed_folders:
         raise RootUnavailable(f"No photos found in {root}, although there were some before")
