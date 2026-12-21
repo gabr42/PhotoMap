@@ -79,6 +79,13 @@ class IndexTests(TempDirCase):
         self.assertEqual(self.index.counts(),
                          {"located": 1, "borrowed": 1, "unlocated": 1, "damaged": 1})
 
+    def test_unopened_photo_with_a_loan_is_counted_once(self):
+        self.add("a.jpg", "gps", T0, HERE)
+        self.add("b.jpg", "retry", T0)
+        self.index.update_borrowed({"trip"})
+        self.assertEqual(self.index.counts(),
+                         {"located": 1, "borrowed": 1, "unlocated": 0, "damaged": 0})
+
     def test_version_grows_only_with_changes(self):
         self.add("a.jpg")
         before = self.index.version

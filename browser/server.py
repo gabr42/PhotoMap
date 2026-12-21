@@ -42,6 +42,7 @@ class Session:
         self._thread = None
         self._state = "idle"
         self._progress = (0, 0)
+        self._skipped = (0, 0)      # folders that failed, photos only in the cloud
 
     def start_check(self):
         with self._lock:
@@ -55,7 +56,9 @@ class Session:
     def _check(self):
         state = "failed"
         try:
-            scan.update(self.root, self.index, self._set_progress, self._stop, self.previews.drop)
+            result = scan.update(self.root, self.index, self._set_progress, self._stop,
+                                 self.previews.drop)
+            self._skipped = result.failed_folders, result.online
             state = "idle"
         except scan.RootUnavailable as error:
             log.warning("%s", error)
@@ -77,11 +80,11 @@ class Session:
         done, total = self._progress
         view = self.index.get_setting("view")
         return {"state": state, "done": done, "total": total, **self.index.counts(),
+                "failed_folders": self._skipped[0], "online": self._skipped[1],
                 "version": self.index.version, "folder": self.root,
                 "view": json.loads(view) if view else None}
 
     def details(self, ids):
-        approximate = {id for id, _, _, borrowed in self.index.points() if borrowed}
         photos = self.index.get_many(ids)
         latest = {}
         for photo in photos:
@@ -91,7 +94,7 @@ class Session:
         photos.sort(key=lambda p: (latest[p.folder], p.folder), reverse=True)
         return [{"id": p.id, "folder": p.folder, "name": p.name,
                  "taken": p.taken.isoformat() if p.taken else None,
-                 "approximate": p.id in approximate, "v": str(p.mtime_ns)} for p in photos]
+                 "approximate": p.location is None, "v": str(p.mtime_ns)} for p in photos]
 
     def image(self, id, small):
         """Returns (data, content type), or None if there is no such readable photo."""

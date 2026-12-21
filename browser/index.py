@@ -5,6 +5,7 @@ import os
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
@@ -127,6 +128,18 @@ class Index:
                 if changes:
                     self._change("UPDATE photos SET borrowed_from=? WHERE id=?", changes)
 
+    @contextmanager
+    def batch(self):
+        """Saves all changes made inside, or none; other threads wait meanwhile."""
+        with self._lock:
+            try:
+                yield
+            except BaseException:
+                self._db.rollback()
+                self._changed = False
+                raise
+            self.commit()
+
     def commit(self):
         with self._lock:
             self._db.commit()
@@ -144,7 +157,8 @@ class Index:
     def counts(self):
         row, = self._query(
             "SELECT count(lat), count(CASE WHEN lat IS NULL THEN borrowed_from END),"
-            " count(CASE WHEN state IN ('damaged', 'retry') AND lat IS NULL THEN 1 END),"
+            " count(CASE WHEN state IN ('damaged', 'retry') AND lat IS NULL"
+            " AND borrowed_from IS NULL THEN 1 END),"
             " count(*) FROM photos")
         located, borrowed, damaged, total = row
         return {"located": located, "borrowed": borrowed,

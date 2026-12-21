@@ -71,7 +71,8 @@ class App:
 
     def is_usable(self, folder):
         """An offline folder is fine if its photos are already known."""
-        return os.path.isdir(folder) or database_path(self._data_dir, folder).exists()
+        # the database first: Windows can take 40 seconds to find out that a server is offline
+        return database_path(self._data_dir, folder).exists() or os.path.isdir(folder)
 
     def open_folder(self, folder):
         folder = os.path.abspath(folder)
@@ -120,10 +121,19 @@ def _lock_file(path):
         return None
 
 
+def folder_argument(text):
+    folder = text.rstrip('"')   # "C:\folder\" arrives with a stray quote at the end
+    if len(folder) == 2 and folder[1] == ":":
+        folder += "\\"          # without it Windows means the current folder of that drive
+    return os.path.abspath(folder)
+
+
 def _use_running(running, folder):
     """Opens the page of the running copy; returns False if it does not answer."""
     try:
         url = json.loads(running.read_text(encoding="utf-8"))["url"]
+        if url is None:     # its folder dialog is open
+            return True
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
                                              urllib.request.HTTPCookieProcessor())
         opener.open(url, timeout=5).close()
@@ -137,8 +147,7 @@ def _use_running(running, folder):
 
 
 def _run(argv, data_dir):
-    # "C:\folder\" arrives with a stray quote at the end
-    folder = os.path.abspath(argv[0].rstrip('"')) if argv else None
+    folder = folder_argument(argv[0]) if argv else None
     app = App(data_dir)
     if folder and not app.is_usable(folder):
         show_error(f"Folder not found: {folder}")
@@ -154,7 +163,13 @@ def _run(argv, data_dir):
             return 1
         time.sleep(0.2)
     with lock:
-        folder = folder or app.last_folder() or ask_folder(None)
+        folder = folder or app.last_folder()
+        if not folder:
+            running.write_text('{"url": null}', encoding="utf-8")
+            try:
+                folder = ask_folder(None)
+            finally:
+                running.unlink(missing_ok=True)
         if not folder:
             return 0
         app.open_folder(folder)

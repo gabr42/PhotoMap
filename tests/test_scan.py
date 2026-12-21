@@ -1,3 +1,4 @@
+import ctypes
 import os
 import shutil
 import threading
@@ -53,7 +54,7 @@ class ScanTests(TempDirCase):
         self.assertEqual({n: (p.folder, p.state) for n, p in photos.items()},
                          {"a.jpg": ("", "gps"), "b.JPG": (os.path.join("sub", "deep"), "none"),
                           "c.heic": ("sub", "gps")})
-        self.assertEqual(self.update(), (0, 0, 0, 0, 0))
+        self.assertEqual(self.update(), (0, 0, 0, 0, 0, 0, 0))
         self.assertEqual(self.reads, [])
 
     def test_added_and_changed(self):
@@ -93,7 +94,7 @@ class ScanTests(TempDirCase):
         before = self.index.all()
         self.assertEqual(self.index.counts()["borrowed"], 1)
         shutil.move(self.root / "one/gps.jpg", self.root / "two/renamed.jpg")
-        self.assertEqual(self.update(), (0, 0, 1, 0, 0))
+        self.assertEqual(self.update(), (0, 0, 1, 0, 0, 0, 0))
         self.assertEqual(self.reads, [])
         gps = self.by_name()["renamed.jpg"]
         self.assertEqual(gps.id, next(p.id for p in before if p.name == "gps.jpg"))
@@ -126,7 +127,7 @@ class ScanTests(TempDirCase):
         self.assertEqual(list(self.by_name()), ["a.jpg"])
 
     def test_empty_folder_the_first_time_is_fine(self):
-        self.assertEqual(self.update(), (0, 0, 0, 0, 0))
+        self.assertEqual(self.update(), (0, 0, 0, 0, 0, 0, 0))
 
     def test_unlistable_subfolder_keeps_its_photos(self):
         for name in ("a.jpg", "sub/b.jpg", "sub/deep/c.jpg", "subway/d.jpg"):
@@ -140,8 +141,9 @@ class ScanTests(TempDirCase):
                 raise PermissionError(13, "denied")
             return real(path)
 
-        with mock.patch.object(os, "scandir", scandir):
-            self.assertEqual(self.update().removed, 1)
+        with mock.patch.object(os, "scandir", scandir), self.assertLogs(level="WARNING"):
+            result = self.update()
+        self.assertEqual((result.removed, result.failed_folders), (1, 1))
         self.assertEqual(set(self.by_name()), {"a.jpg", "b.jpg", "c.jpg"})
 
     def test_unopened_is_retried_and_damaged_is_not(self):
@@ -202,6 +204,90 @@ class ScanTests(TempDirCase):
         seen = []
         scan.update(self.root, self.index, lambda *a: seen.append(a), self.stop, lambda p: None)
         self.assertEqual((seen[0], seen[-1]), ((0, 2), (2, 2)))
+
+    def test_share_lost_while_reading(self):
+        for i in range(40):
+            self.photo(f"{i:02}.jpg", 45.5, 13.5, T0)
+        real, lock, calls = pm.read_photo, threading.Lock(), []
+
+        def losing(path):
+            with lock:
+                calls.append(path)
+                if len(calls) == 20:
+                    self.root.rename(self.dir / "gone")
+            try:
+                return real(path)
+            except PermissionError as error:
+                raise pm.CannotOpen("lost") from error
+
+        real_rename = Path.rename
+
+        def patient_rename(source, target):     # Windows refuses while a photo is open
+            for _ in range(200):
+                try:
+                    return real_rename(source, target)
+                except PermissionError:
+                    threading.Event().wait(0.01)
+            raise AssertionError("cannot rename")
+
+        with mock.patch.object(Path, "rename", patient_rename), self.assertRaises(scan.RootUnavailable):
+            self.update(losing)
+        photos = self.index.all()
+        self.assertTrue(0 < len(photos) < 40, len(photos))
+        self.assertEqual({p.state for p in photos}, {"gps"})
+
+    def test_share_lost_while_listing(self):
+        self.photo("a.jpg")
+        self.photo("sub/b.jpg")
+        self.update()
+        real, calls = os.scandir, []
+
+        def scandir(path):
+            calls.append(path)
+            if len(calls) > 1:
+                raise OSError(53, "network path not found")
+            return real(path)
+
+        with mock.patch.object(os, "scandir", scandir), self.assertLogs(level="WARNING"), \
+                self.assertRaises(scan.RootUnavailable):
+            self.update()
+        self.assertEqual(set(self.by_name()), {"a.jpg", "b.jpg"})
+
+    def test_kill_in_a_batch_leaves_no_half_finished_photos(self):
+        self.photo("a.jpg", 45.5, 13.5, T0)
+        self.photo("b.jpg", taken=T0)
+
+        def progress(done, total):
+            self.index.set_setting("view", "x")     # the page saves the map position meanwhile
+
+        with mock.patch.object(self.index, "update_borrowed", side_effect=[None, SystemExit]), \
+                self.assertRaises(SystemExit):
+            scan.update(self.root, self.index, progress, self.stop, lambda p: None)
+        again = Index(self.dir / "test.sqlite")
+        self.addCleanup(again.close)
+        self.assertEqual(again.all(), [])
+
+    def test_online_only_photos_are_not_downloaded(self):
+        offline = 0x1000    # an attribute that a test may set, unlike those of OneDrive
+        path = self.photo("a.jpg")
+        self.photo("b.jpg")
+        ctypes.windll.kernel32.SetFileAttributesW(str(path), offline)
+        with mock.patch.object(scan, "ONLINE_ONLY", offline):
+            self.assertEqual(self.update().online, 1)
+            self.assertEqual(self.reads, ["b.jpg"])
+            ctypes.windll.kernel32.SetFileAttributesW(str(path), 0x80)
+            self.assertEqual(self.update().online, 0)
+            self.assertEqual(self.reads, ["a.jpg"])
+            ctypes.windll.kernel32.SetFileAttributesW(str(path), offline)
+            self.update()
+        self.assertEqual(set(self.by_name()), {"a.jpg", "b.jpg"})
+
+    def test_impossible_name_does_not_stop_the_check(self):
+        self.photo("a.jpg")
+        self.photo("\ud800.jpg")
+        with self.assertLogs(level="WARNING"):
+            self.update()
+        self.assertEqual(list(self.by_name()), ["a.jpg"])
 
 
 if __name__ == "__main__":

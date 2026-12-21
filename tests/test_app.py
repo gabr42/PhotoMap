@@ -131,6 +131,42 @@ class MainTests(AppCase):
             self.assertEqual(app.main([str(self.other)]), 0)
             self.wait(lambda: page.status()["folder"] == str(self.other))
 
+    def test_known_folder_opens_without_waiting_for_the_network(self):
+        with self.running(str(self.album)) as page:
+            self.wait(lambda: page.status()["located"] == 1)
+        real = os.path.isdir
+
+        def isdir(path):
+            self.assertNotEqual(str(path), str(self.album), "slow when offline")
+            return real(path)
+
+        with mock.patch.object(os.path, "isdir", isdir):
+            with self.running() as page:
+                self.assertEqual(page.status()["folder"], str(self.album))
+
+    def test_second_start_while_choosing_a_folder_ends_quietly(self):
+        choosing, chosen = threading.Event(), threading.Event()
+
+        def ask(first):
+            choosing.set()
+            chosen.wait(10)
+            return None
+
+        with mock.patch.object(app, "ask_folder", ask), mock.patch.object(app, "START_TIMEOUT", 0.5):
+            first = threading.Thread(target=app.main, args=([],))
+            first.start()
+            choosing.wait(5)
+            code = app.main([])
+            chosen.set()
+            first.join()
+        self.assertEqual((code, self.errors, self.pages), (0, [], []))
+        self.assertFalse((self.data / "running.json").exists())
+
+    def test_whole_drive_as_argument(self):
+        for text in ("D:", 'D:"', "D:\\", 'D:\\"'):
+            self.assertEqual(app.folder_argument(text), "D:\\")
+        self.assertEqual(app.folder_argument('D:\\Photos\\"'), "D:\\Photos")
+
     def test_stale_running_file_is_ignored(self):
         self.data.mkdir()
         (self.data / "running.json").write_text('{"url": "http://127.0.0.1:9/?key=x"}')

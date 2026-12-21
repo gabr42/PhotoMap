@@ -15,6 +15,9 @@ First time: every photo has to be read, which can take a long time for a large c
 Windows may warn about an unknown publisher, because the program is not signed.
 Choose "More info" and then "Run anyway" if you trust the person who sent it to you.
 
+Photos that are only online (OneDrive and similar) are not read, because Windows would download
+them.
+
 Your photos are never changed and never leave your computer. The map background comes from
 OpenStreetMap, which sees the area you look at.
 

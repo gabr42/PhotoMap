@@ -23,6 +23,43 @@ async function request(url, body) {
   return response.status === 204 ? null : response.json();
 }
 
+// --- previews ---
+
+// The browser allows six connections. Slow previews must leave some for the rest of the page.
+const previews = {
+  most: 3, queue: [], active: new Set(),
+  observer: null,
+
+  add(img, url) {
+    img.dataset.url = url;
+    this.observer.observe(img);
+  },
+  next() {
+    while (this.active.size < this.most && this.queue.length) {
+      const img = this.queue.shift();
+      this.observer.unobserve(img);
+      this.active.add(img);
+      const done = () => { this.active.delete(img); this.next(); };
+      img.addEventListener("load", done, { once: true });
+      img.addEventListener("error", done, { once: true });
+      img.src = img.dataset.url;
+    }
+  },
+  clear() {
+    this.observer.disconnect();
+    this.queue = [];
+    for (const img of this.active) img.removeAttribute("src");   // ends the request
+    this.active.clear();
+  }
+};
+previews.observer = new IntersectionObserver(entries => {
+  for (const { target, isIntersecting } of entries) {
+    previews.queue = previews.queue.filter(img => img !== target);
+    if (isIntersecting) previews.queue.push(target);
+  }
+  previews.next();
+}, { root: $("panel-body"), rootMargin: "300px" });
+
 // --- map ---
 
 const map = L.map("map", { worldCopyJump: true, minZoom: 2 }).setView([30, 10], 3);
@@ -87,6 +124,8 @@ function showStatus(s) {
   let counts = `${number(s.located + s.borrowed)} on the map`;
   if (s.borrowed) counts += ` (${number(s.borrowed)} approximate)`;
   counts += ` \u00b7 ${number(s.unlocated)} without a location`;
+  if (s.online) counts += ` \u00b7 ${number(s.online)} only online, not read`;
+  if (s.failed_folders) counts += ` \u00b7 ${number(s.failed_folders)} folders cannot be opened`;
   if (s.damaged) counts += ` \u00b7 ${number(s.damaged)} unreadable`;
   $("counts").textContent = counts;
   $("state").textContent = {
@@ -125,6 +164,8 @@ async function run() {
       if (!await poll()) delay = POLL_IDLE;
       $("dead").hidden = true;
     } catch (error) {
+      $("dead").textContent = error.name === "TimeoutError"
+        ? "PhotoMap is not answering at the moment." : "PhotoMap is not running. Start it again.";
       $("dead").hidden = false;
     }
     await new Promise(resolve => { wake = resolve; setTimeout(resolve, delay); });
@@ -163,6 +204,7 @@ async function select(layer, markers) {
   if (ticket !== selection) return;   // another circle was clicked meanwhile
   photos = answer;
   shown = 0;
+  previews.clear();
   $("panel-title").textContent = photos.length === 1 ? "1 photo here" : `${number(photos.length)} photos here`;
   $("panel-body").replaceChildren();
   $("panel-body").scrollTop = 0;
@@ -179,6 +221,7 @@ function closePanel() {
   mark(null);
   if ($("panel").hidden) return;
   $("panel").hidden = true;
+  previews.clear();
   $("panel-body").replaceChildren();
   map.invalidateSize({ pan: false });
 }
@@ -192,10 +235,9 @@ function tile(photo, index) {
   button.title = photo.name;
   button.onclick = () => openViewer(index);
   const img = element("img");
-  img.loading = "lazy";
-  img.alt = photo.name;
+  img.alt = "";     // the button has the name
   img.onerror = () => img.replaceWith(element("div", "name", photo.name));
-  img.src = `/preview/${photo.id}?v=${photo.v}`;
+  previews.add(img, `/preview/${photo.id}?v=${photo.v}`);
   button.append(img);
   if (photo.approximate) button.append(element("span", "label", "approximate"));
   return button;
@@ -221,7 +263,7 @@ $("panel-body").addEventListener("scroll", () => {
 
 // --- large view ---
 
-let current = 0;
+let current = 0, loader = new Image();
 
 function show(index) {
   if (index < 0 || index >= photos.length) return;
@@ -231,7 +273,9 @@ function show(index) {
   img.hidden = false;
   $("large-error").hidden = true;
   img.src = `/preview/${photo.id}?v=${photo.v}`;    // at once, until the photo arrives
-  const loader = new Image();
+  loader.onload = loader.onerror = null;
+  loader.removeAttribute("src");    // ends the request for the photo before
+  loader = new Image();
   loader.onload = () => { if (current === index && $("viewer").open) img.src = full; };
   loader.onerror = () => {
     if (current !== index) return;
@@ -254,7 +298,8 @@ function openViewer(index) {
 $("previous").onclick = () => show(current - 1);
 $("next").onclick = () => show(current + 1);
 $("viewer-close").onclick = () => $("viewer").close();
-$("viewer").addEventListener("keydown", e => {
+document.addEventListener("keydown", e => {     // a disabled button would lose the focus and the keys
+  if (!$("viewer").open) return;
   if (e.key === "ArrowLeft") show(current - 1);
   if (e.key === "ArrowRight") show(current + 1);
 });

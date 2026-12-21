@@ -121,6 +121,7 @@ class ContentTests(ServerCase):
     def test_status(self):
         status = self.get_json("GET", "/api/status")
         expected = {"state": "idle", "located": 2, "borrowed": 1, "unlocated": 1, "damaged": 0,
+                    "failed_folders": 0, "online": 0,
                     "folder": str(self.root), "view": None}
         self.assertEqual({key: status[key] for key in expected}, expected)
 
@@ -136,6 +137,13 @@ class ContentTests(ServerCase):
                          [(self.odd, "a&b #2 %41.jpg", False), (self.odd, "near.jpg", True),
                           ("old", "x.jpg", False)])
         self.assertEqual(details[0]["taken"], "2025-08-01T10:00:00")
+
+    def test_former_borrower_never_looks_real(self):
+        near = next(p for p in self.session.index.all() if p.name == "near.jpg")
+        self.session.index.remove([near.borrowed_from])
+        self.session.index.update_borrowed({self.odd})
+        detail, = self.get_json("POST", "/api/details", {"ids": [near.id]})
+        self.assertTrue(detail["approximate"])
 
     def test_images_with_odd_names(self):
         photo = next(p for p in self.session.index.all() if p.folder == self.odd)
@@ -189,6 +197,7 @@ class SessionTests(ServerCase):
             calls.append(1)
             started.set()
             stop.wait(10)
+            return scan.Result(0, 0, 0, 0, 0, 0, 0)
 
         with mock.patch.object(scan, "update", slow):
             self.session.start_check()

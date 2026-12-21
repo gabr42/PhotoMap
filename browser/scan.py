@@ -1,5 +1,7 @@
 """Brings the index up to date, reading only new and changed photos."""
+import logging
 import os
+import threading
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
@@ -9,6 +11,9 @@ from browser.index import FileInfo
 
 THREADS = 8
 BATCH = 200     # photos between two saves
+# Windows would download these when read (RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS)
+ONLINE_ONLY = 0x40000 | 0x400000
+log = logging.getLogger(__name__)
 
 
 class RootUnavailable(Exception):
@@ -18,6 +23,7 @@ class RootUnavailable(Exception):
 class Listing(NamedTuple):
     files: list
     failed_folders: set
+    online: set     # those of files that are only in the cloud
 
 
 class Result(NamedTuple):
@@ -26,39 +32,66 @@ class Result(NamedTuple):
     moved: int
     removed: int
     read: int
+    failed_folders: int
+    online: int     # new or changed, but only in the cloud and so not read
+
+
+def _is_storable(name):
+    try:
+        name.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _check_root(root):
+    """Raises RootUnavailable if the main folder cannot be listed now."""
+    try:
+        with os.scandir(root) as entries:
+            next(entries, None)
+    except OSError as error:
+        raise RootUnavailable(f"Lost the connection to {root}: {error}") from error
 
 
 def _list_folder(root, folder):
-    """Returns (files, subfolders, error)."""
-    files, folders = [], []
+    """Returns (files, online files, subfolders, error)."""
+    files, online, folders = [], [], []
     try:
         with os.scandir(os.path.join(root, folder)) as entries:
             for entry in entries:
-                if entry.is_dir(follow_symlinks=False):
+                if not _is_storable(entry.name):
+                    log.warning("Skipped, the name is not valid text: %a in %s", entry.name, folder)
+                elif entry.is_dir(follow_symlinks=False):
                     if not entry.is_junction():
                         folders.append(os.path.join(folder, entry.name))
                 elif os.path.splitext(entry.name)[1].lower() in photomap.EXTENSIONS:
                     stat = entry.stat()
                     files.append(FileInfo(folder, entry.name, stat.st_size, stat.st_mtime_ns))
+                    if stat.st_file_attributes & ONLINE_ONLY:
+                        online.append(files[-1])
     except OSError as error:
-        return files, folders, error
-    return files, folders, None
+        return files, online, folders, error
+    return files, online, folders, None
 
 
 def list_files(root):
-    listing = Listing([], set())
+    listing = Listing([], set(), set())
     level = [""]
     with ThreadPoolExecutor(THREADS) as pool:
         while level:
             results = pool.map(lambda folder: (folder, *_list_folder(root, folder)), level)
             level = []
-            for folder, files, folders, error in results:
+            for folder, files, online, folders, error in results:
                 if error and not folder:
                     raise RootUnavailable(f"Cannot list {root}: {error}") from error
                 if error:
+                    log.warning("Cannot list %s: %s", os.path.join(root, folder), error)
                     listing.failed_folders.add(folder)
                 listing.files.extend(files)
+                listing.online.update(online)
                 level.extend(folders)
+    if listing.failed_folders:
+        _check_root(root)
     return listing
 
 
@@ -113,44 +146,57 @@ def update(root, index, progress, stop, on_dropped):
     changed = {f for f, p in old.items() if (f.size, f.mtime_ns) != (p.size, p.mtime_ns)}
     retry = [f for f, p in old.items() if p.state == "retry" and f not in changed]
 
-    index.remove([p.id for p in removed])
-    for photo, file in moves:
-        index.move(photo.id, file)
-        if photo.state == "retry":
-            old[file] = photo
-            retry.append(file)
-    index.update_borrowed({p.folder for p in removed} | {p.folder for p, _ in moves}
-                          | {f.folder for f in moved_files})
-    if removed or moves:
-        index.commit()
+    with index.batch():
+        index.remove([p.id for p in removed])
+        for photo, file in moves:
+            index.move(photo.id, file)
+            if photo.state == "retry":
+                old[file] = photo
+                retry.append(file)
+        index.update_borrowed({p.folder for p in removed} | {p.folder for p, _ in moves}
+                              | {f.folder for f in moved_files})
     on_dropped(removed)
 
-    todo = added + list(changed) + retry
+    wanted = added + list(changed) + retry
+    todo = [f for f in wanted if f not in listing.online]
     done = 0
     progress(0, len(todo))
 
+    lost = threading.Event()
+
     def read(file):
-        return None if stop.is_set() else _read(os.path.join(root, file.folder, file.name))
+        if stop.is_set() or lost.is_set():
+            return None
+        result = _read(os.path.join(root, file.folder, file.name))
+        if result[0] == "retry":    # only this photo, or everything?
+            try:
+                _check_root(root)
+            except RootUnavailable:
+                lost.set()
+                return None
+        return result
 
     with ThreadPoolExecutor(THREADS) as pool:
         for start in range(0, len(todo), BATCH):
             batch = todo[start:start + BATCH]
-            folders, dropped = set(), []
+            results = []
             for file, result in zip(batch, pool.map(read, batch)):
-                if result is None:  # stopped, stays for the next time
+                if result is None:  # stopped or lost, stays for the next time
                     continue
-                state, taken, location = result
-                if state == "retry" and file in old:
-                    taken, location = old[file].taken, old[file].location
-                index.store(file, state, taken, location)
-                folders.add(file.folder)
-                if file in changed:
-                    dropped.append(old[file])
+                results.append((file, *result))
                 done += 1
                 progress(done, len(todo))
-            index.update_borrowed(folders)
-            index.commit()
-            on_dropped(dropped)
+            with index.batch():
+                for file, state, taken, location in results:
+                    if state == "retry" and file in old:
+                        taken, location = old[file].taken, old[file].location
+                    index.store(file, state, taken, location)
+                index.update_borrowed({file.folder for file, *_ in results})
+            on_dropped([old[file] for file, *_ in results if file in changed])
+            if lost.is_set():
+                _check_root(root)
+                raise RootUnavailable(f"Lost the connection to {root} for a while")
             if stop.is_set():
                 break
-    return Result(len(added), len(changed), len(moves), len(removed), done)
+    return Result(len(added), len(changed), len(moves), len(removed), done,
+                  len(listing.failed_folders), len(wanted) - len(todo))
