@@ -98,11 +98,13 @@ map.on("moveend", () => {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     const { lat, lng } = map.getCenter();
-    request("/api/view", { lat, lon: lng, zoom: map.getZoom() }).catch(() => {});
+    request("/api/view", { folder: loadedFolder, lat, lon: lng, zoom: map.getZoom() }).catch(() => {});
   }, 1000);
 });
 
 let shownVersion = null, shownFolder = null, loadedAt = -Infinity, keepView = false;
+// The server refuses details and the map position of another folder than the circles are of.
+let loadedFolder = null;
 
 async function loadPhotos() {
   const answer = await request("/api/photos");
@@ -111,6 +113,7 @@ async function loadPhotos() {
   circles.addLayers(answer.photos.map(([id, lat, lon, near]) =>
     L.marker([lat, lon], { icon: single[near], id, near: !!near })));
   shownVersion = answer.version;
+  loadedFolder = answer.folder;
   loadedAt = performance.now();
   if (!keepView && !userMoved && answer.photos.length)
     map.fitBounds(answer.photos.map(p => [p[1], p[2]]), { padding: [50, 50], maxZoom: 14, animate: false });
@@ -204,7 +207,7 @@ async function select(layer, markers) {
   mark(layer.getElement());
   let answer;
   try {
-    answer = await request("/api/details", { ids: markers.map(m => m.options.id) });
+    answer = await request("/api/details", { folder: loadedFolder, ids: markers.map(m => m.options.id) });
   } catch (error) {
     wake();
     return;

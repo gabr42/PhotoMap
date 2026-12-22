@@ -89,6 +89,8 @@ class ServerCase(TempDirCase):
         return response, response.read()
 
     def get_json(self, method, url, body=None):
+        if url in ("/api/details", "/api/view"):
+            body = {"folder": self.session.tag, **body}
         response, data = self.ask(method, url, body)
         self.assertEqual(response.status, 200)
         return json.loads(data)
@@ -145,6 +147,7 @@ class ContentTests(ServerCase):
     def test_photos(self):
         answer = self.get_json("GET", "/api/photos")
         self.assertEqual(answer["version"], self.session.index.version)
+        self.assertEqual(answer["folder"], self.session.tag)
         self.assertEqual(sorted(p[3] for p in answer["photos"]), [0, 0, 1])
 
     def test_details_order_and_names(self):
@@ -193,14 +196,17 @@ class ContentTests(ServerCase):
         self.assertEqual((self.app.picked, self.app.opened), (1, ["C:\\x"]))
 
     def test_bad_body_is_400(self):
-        for url, body in (("details", {}), ("details", {"ids": "x"}), ("view", {"lat": "x"}),
-                          ("open", {"folder": 5}), ("details", [])):
+        tag = self.session.tag
+        for url, body in (("details", {"folder": tag}), ("details", {"folder": tag, "ids": "x"}),
+                          ("view", {"folder": tag, "lat": "x"}), ("open", {"folder": 5}),
+                          ("details", []), ("details", {"ids": [1]}), ("view", {"folder": 5})):
             with self.subTest(url=url, body=body):
                 self.assertEqual(self.ask("POST", "/api/" + url, body)[0].status, 400)
 
     def test_view_survives_a_new_session(self):
         view = {"lat": 45.5, "lon": 13.5, "zoom": 9}
-        self.assertEqual(self.ask("POST", "/api/view", view)[0].status, 204)
+        self.assertEqual(self.ask("POST", "/api/view", {"folder": self.session.tag, **view})[0].status,
+                         204)
         self.session.close()
         self.assertEqual(self.new_session().status()["view"], view)
 
@@ -269,6 +275,30 @@ class FolderChangeTests(ServerCase):
             self.assertEqual(self.ask("GET", f"/{kind}/{id}?v={old['v']}")[0].status, 404)
             self.assertEqual(self.ask("GET", f"/{kind}/{id}")[0].status, 404)
             self.assertEqual(self.ask("GET", f"/{kind}/{id}?v={new['v']}")[0].status, 200)
+
+    def test_old_page_cannot_ask_or_save_in_the_new_folder(self):
+        self.assertNotEqual(self.old.tag, self.new.tag)
+        self.app.session = self.new
+        id = self.new.index.all()[0].id
+        view = {"lat": 45.5, "lon": 13.5, "zoom": 9}
+        response, _ = self.ask("POST", "/api/details", {"folder": self.old.tag, "ids": [id]})
+        self.assertEqual(response.status, 409)
+        response, _ = self.ask("POST", "/api/view", {"folder": self.old.tag, **view})
+        self.assertEqual(response.status, 409)
+        self.assertIsNone(self.new.status()["view"])
+        self.assertIsNone(self.old.status()["view"])
+        details = self.get_json("POST", "/api/details", {"folder": self.new.tag, "ids": [id]})
+        self.assertEqual([d["name"] for d in details], ["b.jpg"])
+
+    def test_tag_is_checked_against_the_session_that_answers(self):
+        id = self.new.index.all()[0].id
+        self.old.close()
+        self.server._http.app = ChangingApp(self.old, self.new)
+        response, _ = self.ask("POST", "/api/details", {"folder": self.old.tag, "ids": [id]})
+        self.assertEqual(response.status, 409)
+        self.server._http.app = ChangingApp(self.old, self.new)
+        details = self.get_json("POST", "/api/details", {"folder": self.new.tag, "ids": [id]})
+        self.assertEqual(len(details), 1)
 
 
 class SessionTests(ServerCase):

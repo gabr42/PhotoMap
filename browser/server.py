@@ -51,6 +51,11 @@ class Session:
         self._progress = (0, 0)
         self._skipped = (0, 0)      # folders that failed, photos only in the cloud
 
+    @property
+    def tag(self):
+        """Names the folder in requests of a page, so a page of the folder before is refused."""
+        return self._tag
+
     def start_check(self):
         with self._lock:
             if self._state == "checking" or self._stop.is_set():
@@ -93,8 +98,8 @@ class Session:
 
     def points(self):
         version = self.index.version    # read first: at worst the page loads once more
-        return {"version": version, "photos": [(id, lat, lon, int(near))
-                                               for id, lat, lon, near in self.index.points()]}
+        return {"version": version, "folder": self._tag,
+                "photos": [(id, lat, lon, int(near)) for id, lat, lon, near in self.index.points()]}
 
     def details(self, ids):
         photos = self.index.get_many(ids)
@@ -132,6 +137,10 @@ class Session:
         if thread:
             thread.join()
         self.index.close()
+
+
+class Conflict(Exception):
+    """The request is for another folder than the open one."""
 
 
 class BadRequest(Exception):
@@ -265,20 +274,34 @@ class _Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 raise BadRequest("body")
             self._post(self.path, body)
+        except Conflict:
+            self._send(409, b"Another folder is open.")
         except (BadRequest, ValueError) as error:
             self.close_connection = True
             self._send(400, str(error).encode())
 
+    def _ask_folder(self, body, question):
+        """Asks the open folder, if it is the one the page shows (from /api/photos)."""
+        tag = body.get("folder")
+        if not isinstance(tag, str):
+            raise BadRequest("folder")
+
+        def ask(session):
+            if tag != session.tag:
+                raise Conflict()
+            return question(session)
+
+        return self._ask_session(ask)
+
     def _post(self, path, body):
-        session = self.app.session
         if path == "/api/details":
             ids = body.get("ids")
             if not isinstance(ids, list) or not all(type(id) is int for id in ids):
                 raise BadRequest("ids")
-            self._send_json(session.details(ids))
+            self._send_json(self._ask_folder(body, lambda session: session.details(ids)))
             return
         if path == "/api/check":
-            session.start_check()
+            self.app.session.start_check()
         elif path == "/api/pick-folder":
             self.app.pick_folder()
         elif path == "/api/open":
@@ -287,7 +310,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.app.open_folder(body["folder"])
         elif path == "/api/view":
             view = {name: _number(body, name) for name in ("lat", "lon", "zoom")}
-            session.index.set_setting("view", json.dumps(view))
+            self._ask_folder(body, lambda session: session.index.set_setting("view", json.dumps(view)))
         else:
             self._send(404)
             return
