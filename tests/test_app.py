@@ -83,7 +83,10 @@ class Page:
 
     def poll(self):
         while not self.stop.wait(0.05):
-            self.status()
+            try:
+                self.status()
+            except OSError:     # the program has ended
+                return
 
     def status(self):
         with self.opener.open(self.base + "/api/status", timeout=5) as response:
@@ -207,6 +210,31 @@ class MainTests(AppCase):
             self.wait(lambda: not self.answers)
             self.assertEqual(page.status()["folder"], str(self.other))
         self.assertEqual(len(list(self.data.glob("*.sqlite"))), 2)
+
+    def test_quit_button_ends_at_once(self):
+        with self.running(str(self.album)) as page:
+            self.wait(lambda: page.status()["located"] == 1)
+            page.post("quit", {})
+            self.wait(lambda: not (self.data / "running.json").exists())   # while the page still asks
+            with self.assertRaises(OSError):
+                page.status()
+
+    def test_quit_from_the_command_line(self):
+        self.assertEqual(app.main(["--quit"]), 0)     # nothing runs: nothing to do
+        with self.running(str(self.album)) as page:
+            self.wait(lambda: page.status()["located"] == 1)
+            self.assertEqual(app.main(["--quit"]), 0)
+            self.assertFalse((self.data / "running.json").exists())  # returns when it has ended
+        self.assertEqual(self.errors, [])
+
+    def test_quit_while_choosing_a_folder_is_explained(self):
+        self.data.mkdir(parents=True, exist_ok=True)
+        (self.data / "running.json").write_text('{"url": null}')
+        self.assertEqual(app.main(["--quit"]), 0)     # left over: nothing runs
+        lock = app._lock_file(self.data / "lock")    # as the copy that shows the dialog
+        self.addCleanup(lock.close)
+        self.assertEqual(app.main(["--quit"]), 1)
+        self.assertIn("folder", self.errors[0])
 
     def test_start_failure_is_shown(self):
         with mock.patch.object(app, "Session", side_effect=OSError("disk full")):

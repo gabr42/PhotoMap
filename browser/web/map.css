@@ -19,6 +19,7 @@ button { font: inherit; cursor: pointer; }
 #status button { margin-left: 6px; padding: 1px 8px; }
 #dead { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 1001;
   background: #8c1020; color: #fff; padding: 10px 18px; border-radius: 6px; }
+#dead.ended { background: #333; }
 
 #panel { width: 36%; min-width: 300px; max-width: 640px; display: flex; flex-direction: column;
   border-left: 1px solid #ccc; background: #fff; }

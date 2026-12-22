@@ -137,7 +137,7 @@ function showStatus(s) {
     offline: "The photo folder cannot be reached. Showing the saved map.",
     failed: `The check failed, see ${s.log}`
   }[s.state];
-  $("check").disabled = s.state === "checking";
+  $("check").disabled = ended || s.state === "checking";
   $("folder").title = s.folder;
   document.title = "PhotoMap - " + s.folder;
 }
@@ -146,7 +146,7 @@ function showStatus(s) {
 // Without it the program would end, thinking that the page is closed.
 let line = null;
 function keepLine() {
-  if (!line || line.readyState > WebSocket.OPEN) line = new WebSocket(`ws://${location.host}/api/page`);
+  if (!ended && (!line || line.readyState > WebSocket.OPEN)) line = new WebSocket(`ws://${location.host}/api/page`);
 }
 
 async function poll() {
@@ -168,13 +168,16 @@ async function poll() {
   return checking;
 }
 
+let ended = false;   // Quit was clicked
+
 async function run() {
-  for (;;) {
+  while (!ended) {
     let delay = POLL_CHECKING;
     try {
       if (!await poll()) delay = POLL_IDLE;
-      $("dead").hidden = true;
+      if (!ended) $("dead").hidden = true;
     } catch (error) {
+      if (ended) break;
       $("dead").textContent = error.name === "TimeoutError"
         ? "PhotoMap is not answering at the moment." : "PhotoMap is not running. Start it again.";
       $("dead").hidden = false;
@@ -189,6 +192,16 @@ $("folder").onclick = () => {
   act("/api/pick-folder");
   // the answer comes from a dialog of the program, so look more often for a while
   for (let i = 1; i <= 30; i++) setTimeout(() => wake(), i * 2000);
+};
+$("quit").onclick = async () => {
+  ended = true;
+  for (const id of ["check", "folder", "quit"]) $(id).disabled = true;
+  await request("/api/quit", {}).catch(() => {});
+  if (line) line.close();
+  $("dead").textContent = "PhotoMap has ended. You can close this tab.";
+  $("dead").className = "ended";
+  $("dead").hidden = false;
+  window.close();   // works only in some browsers
 };
 document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
 

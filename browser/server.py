@@ -308,6 +308,10 @@ class _Handler(BaseHTTPRequestHandler):
             if not isinstance(body.get("folder"), str):
                 raise BadRequest("folder")
             self.app.open_folder(body["folder"])
+        elif path == "/api/quit":
+            self._send(204)
+            self.app.quit()     # after the answer: the program may end at once
+            return
         elif path == "/api/view":
             view = {name: _number(body, name) for name in ("lat", "lon", "zoom")}
             self._ask_folder(body, lambda session: session.index.set_setting("view", json.dumps(view)))

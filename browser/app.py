@@ -60,6 +60,7 @@ class App:
         self._settings = data_dir / "settings.json"
         self._lock = threading.Lock()
         self._pick = threading.Event()
+        self._quit = threading.Event()
         self.session = None
 
     def last_folder(self):
@@ -93,11 +94,17 @@ class App:
     def pick_folder(self):
         self._pick.set()
 
+    def quit(self):
+        self._quit.set()
+        self._pick.set()    # wakes run()
+
     def run(self, server):
-        """Runs until no page has been open for a while."""
+        """Runs until no page has been open for a while, or until quit()."""
         timer = IdleTimer(QUIET_TICKS)
         while True:
             picking = self._pick.wait(TICK_SECONDS)
+            if self._quit.is_set():
+                return
             if picking:
                 self._pick.clear()
                 folder = ask_folder(self.session.root)
@@ -128,15 +135,48 @@ def folder_argument(text):
     return os.path.abspath(folder)
 
 
+def _opener(url):
+    """Signs in to the running copy with the key in its url."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                         urllib.request.HTTPCookieProcessor())
+    opener.open(url, timeout=5).close()
+    return opener
+
+
+def _quit_running(running, data_dir):
+    """Asks the running copy to end and returns when it has ended."""
+    end = time.monotonic() + START_TIMEOUT
+    asked = False
+    while not (lock := _lock_file(data_dir / "lock")):
+        try:
+            url = json.loads(running.read_text(encoding="utf-8"))["url"]
+        except (OSError, ValueError, KeyError, TypeError):
+            url = ""        # it is just starting or ending
+        if url is None:
+            show_error("PhotoMap is waiting for a folder to be chosen.\n"
+                       "Cancel that window, and PhotoMap ends.")
+            return 1
+        if url and not asked:
+            try:
+                _opener(url).open(url.partition("/?")[0] + "/api/quit", b"{}", timeout=5).close()
+                asked = True
+            except OSError:
+                pass
+        if time.monotonic() > end:
+            show_error("PhotoMap does not end.\nEnd it in Task Manager.")
+            return 1
+        time.sleep(0.2)
+    lock.close()
+    return 0
+
+
 def _use_running(running, folder):
     """Opens the page of the running copy; returns False if it does not answer."""
     try:
         url = json.loads(running.read_text(encoding="utf-8"))["url"]
         if url is None:     # its folder dialog is open
             return True
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
-                                             urllib.request.HTTPCookieProcessor())
-        opener.open(url, timeout=5).close()
+        opener = _opener(url)
         if folder:
             base = url.partition("/?")[0]
             opener.open(base + "/api/open", json.dumps({"folder": folder}).encode(), timeout=30).close()
@@ -147,12 +187,14 @@ def _use_running(running, folder):
 
 
 def _run(argv, data_dir):
+    running = data_dir / "running.json"
+    if argv == ["--quit"]:
+        return _quit_running(running, data_dir)
     folder = folder_argument(argv[0]) if argv else None
     app = App(data_dir)
     if folder and not app.is_usable(folder):
         show_error(f"Folder not found: {folder}")
         return 1
-    running = data_dir / "running.json"
     end = time.monotonic() + START_TIMEOUT
     while not (lock := _lock_file(data_dir / "lock")):
         if _use_running(running, folder):

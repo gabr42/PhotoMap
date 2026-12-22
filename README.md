@@ -28,6 +28,7 @@ Shows the photos of a folder and all its subfolders on one map in your browser. 
 - Photos that are only online (OneDrive and similar) are counted, but not read, because Windows would download them.
 - The photos are never changed. The database and previews are in `%LOCALAPPDATA%\PhotoMap`; delete that folder to start from scratch.
 - Only your computer can open the page. OpenStreetMap sees which area you look at, never the photos.
+- **Quit** on the page ends the program at once, and so does `photomap-quit.cmd` (`PhotoMap.exe --quit` in the zip); a check that is running continues at the next start.
 - The program ends by itself about 5 minutes after the page is closed. A tab that the browser unloads to save memory counts as closed; start PhotoMap again then.
 
 ### For others, without Python

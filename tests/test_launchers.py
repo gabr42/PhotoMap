@@ -31,7 +31,7 @@ class LauncherTests(TempDirCase):
             (self.here / name).write_text("same")
         for name in ("photomap.py", "photomap_browser.py"):
             (self.here / name).write_text(NOTE)
-        for name in ("photomap.cmd", "photomap-browser.cmd"):
+        for name in ("photomap.cmd", "photomap-browser.cmd", "photomap-quit.cmd"):
             shutil.copy(PROJECT / name, self.here)
 
     def start(self, name, arguments):
@@ -60,6 +60,9 @@ class LauncherTests(TempDirCase):
             with self.subTest(launcher):
                 self.assertEqual(self.start(launcher, ""), [])
                 self.assertEqual(self.start(launcher, '"C:\\not there"'), ["C:\\not there"])
+
+    def test_quit(self):
+        self.assertEqual(self.start("photomap-quit.cmd", ""), ["--quit"])
 
 
 if __name__ == "__main__":

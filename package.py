@@ -21,11 +21,17 @@ them.
 Your photos are never changed and never leave your computer. The map background comes from
 OpenStreetMap, which sees the area you look at.
 
-PhotoMap ends by itself about 5 minutes after you close the page.
+PhotoMap ends by itself about 5 minutes after you close the page. To end it at once, click
+Quit on the page, or start "Quit PhotoMap.cmd".
 
 Remove:     delete this folder and %LOCALAPPDATA%\\PhotoMap (database and previews).
 
 Licences are in the folder "licences". Source code: https://github.com/gabr42/PhotoMap
+"""
+
+QUIT = """@echo off
+rem Ends a running PhotoMap.
+"%~dp0PhotoMap.exe" --quit
 """
 
 
@@ -44,6 +50,7 @@ def main():
         for file in files:
             shutil.copy(file.locate(), target / f"{name}-{file.name}")
     (program / "README.txt").write_text(README, encoding="utf-8")
+    (program / "Quit PhotoMap.cmd").write_text(QUIT, encoding="ascii", newline="\r\n")
     print("Written", shutil.make_archive(str(program), "zip", program.parent, program.name))
 
 

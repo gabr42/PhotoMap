@@ -20,12 +20,16 @@ class FakeApp:
         self.session = session
         self.picked = 0
         self.opened = []
+        self.quits = 0
 
     def pick_folder(self):
         self.picked += 1
 
     def open_folder(self, path):
         self.opened.append(path)
+
+    def quit(self):
+        self.quits += 1
 
 
 class ChangingApp(FakeApp):
@@ -102,7 +106,7 @@ class AccessTests(ServerCase):
         routes = [("GET", url) for url in ("/", "/web/map.js", "/api/status", "/api/photos",
                                            f"/preview/{photo}", f"/photo/{photo}", "/?key=wrong")]
         routes += [("POST", "/api/" + name) for name in
-                   ("details", "check", "pick-folder", "open", "view")]
+                   ("details", "check", "pick-folder", "open", "view", "quit")]
         for method, url in routes:
             for cookie in (None, f"photomap_{self.port}=wrong"):
                 with self.subTest(url=url, cookie=cookie):
@@ -193,7 +197,8 @@ class ContentTests(ServerCase):
     def test_actions(self):
         self.assertEqual(self.ask("POST", "/api/pick-folder", {})[0].status, 204)
         self.assertEqual(self.ask("POST", "/api/open", {"folder": "C:\\x"})[0].status, 204)
-        self.assertEqual((self.app.picked, self.app.opened), (1, ["C:\\x"]))
+        self.assertEqual(self.ask("POST", "/api/quit", {})[0].status, 204)
+        self.assertEqual((self.app.picked, self.app.opened, self.app.quits), (1, ["C:\\x"], 1))
 
     def test_bad_body_is_400(self):
         tag = self.session.tag
