@@ -20,7 +20,7 @@ Size, margin and largest zoom are constants at the top of `photomap.py`.
 
     photomap-browser "D:\Photos"
 
-Shows the photos of a folder and all its subfolders on one map in your browser. Photos taken close together form a circle with their number; zoom in to split it, click it to see the photos.
+Shows the photos of a folder and all its subfolders on one map in your browser. Photos taken close together form a circle with their number; zoom in to split it, click it to see the photos, and click it again to close them.
 
 - The first time, every photo has to be read. The map fills in meanwhile, and you can stop and continue later. After that the map opens at once, and only new and changed photos are read, at every start and with **Check now**.
 - Without a folder it opens the last one, or asks for it.

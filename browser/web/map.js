@@ -211,15 +211,29 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) wake
 
 let photos = [], shown = 0, selected = null, selection = 0;
 
-function mark(e) {
-  if (selected) selected.classList.remove("selected");
-  selected = e || null;
-  if (selected) selected.classList.add("selected");
+// The selected circle (a marker or a cluster). Leaflet draws it with a new element when it
+// comes back into view after the map was moved away from it, so the mark is set again then.
+const paint = () => selected?.getElement()?.classList.add("selected");
+
+function mark(layer) {
+  if (selected) {
+    selected.off("add", paint);
+    selected.getElement()?.classList.remove("selected");
+  }
+  selected = layer || null;
+  if (selected) {
+    selected.on("add", paint);
+    paint();
+  }
 }
 
 async function select(layer, markers) {
+  if (layer === selected) {   // the selected circle again: deselect it
+    closePanel();
+    return;
+  }
   const ticket = ++selection;
-  mark(layer.getElement());
+  mark(layer);
   let answer;
   try {
     answer = await request("/api/details", { folder: loadedFolder, ids: markers.map(m => m.options.id) });
