@@ -61,6 +61,8 @@ class App:
         self._lock = threading.Lock()
         self._pick = threading.Event()
         self._quit = threading.Event()
+        self._choosing = False     # the folder dialog is open
+        self._choosing_lock = threading.Lock()
         self.session = None
 
     def last_folder(self):
@@ -95,8 +97,16 @@ class App:
         self._pick.set()
 
     def quit(self):
-        self._quit.set()
-        self._pick.set()    # wakes run()
+        """Returns False if the folder dialog is open: the program ends when it is closed.
+
+        wake() lets run() see it at once.
+        """
+        with self._choosing_lock:
+            self._quit.set()
+            return not self._choosing
+
+    def wake(self):
+        self._pick.set()
 
     def run(self, server):
         """Runs until no page has been open for a while, or until quit()."""
@@ -107,7 +117,17 @@ class App:
                 return
             if picking:
                 self._pick.clear()
-                folder = ask_folder(self.session.root)
+                with self._choosing_lock:
+                    if self._quit.is_set():
+                        return
+                    self._choosing = True
+                try:
+                    folder = ask_folder(self.session.root)
+                finally:
+                    with self._choosing_lock:
+                        self._choosing = False
+                if self._quit.is_set():
+                    return
                 if folder:
                     self.open_folder(folder)
             seen = server.seen.is_set() or picking or server.open_pages > 0
@@ -158,10 +178,14 @@ def _quit_running(running, data_dir):
             return 1
         if url and not asked:
             try:
-                _opener(url).open(url.partition("/?")[0] + "/api/quit", b"{}", timeout=5).close()
+                with _opener(url).open(url.partition("/?")[0] + "/api/quit", b"{}", timeout=5) as answer:
+                    choosing = answer.status == 202
                 asked = True
             except OSError:
-                pass
+                choosing = False
+            if choosing:
+                show_error("PhotoMap ends as soon as its folder window is closed.")
+                return 1
         if time.monotonic() > end:
             show_error("PhotoMap does not end.\nEnd it in Task Manager.")
             return 1

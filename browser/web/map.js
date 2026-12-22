@@ -196,12 +196,14 @@ $("folder").onclick = () => {
 $("quit").onclick = async () => {
   ended = true;
   for (const id of ["check", "folder", "quit"]) $(id).disabled = true;
-  await request("/api/quit", {}).catch(() => {});
+  const answer = await request("/api/quit", {}).catch(() => null);
   if (line) line.close();
-  $("dead").textContent = "PhotoMap has ended. You can close this tab.";
+  $("dead").textContent = answer?.choosing
+    ? "PhotoMap ends as soon as its folder window is closed. Then you can close this tab."
+    : "PhotoMap has ended. You can close this tab.";
   $("dead").className = "ended";
   $("dead").hidden = false;
-  window.close();   // works only in some browsers
+  if (!answer?.choosing) window.close();   // works only in some browsers
 };
 document.addEventListener("visibilitychange", () => { if (!document.hidden) wake(); });
 

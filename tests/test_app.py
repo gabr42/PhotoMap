@@ -227,6 +227,27 @@ class MainTests(AppCase):
             self.assertFalse((self.data / "running.json").exists())  # returns when it has ended
         self.assertEqual(self.errors, [])
 
+    def test_quit_during_the_folder_dialog_ends_when_it_closes(self):
+        in_dialog, close_dialog = threading.Event(), threading.Event()
+
+        def dialog(first):
+            in_dialog.set()
+            close_dialog.wait(10)
+            return str(self.other)
+
+        with mock.patch.object(app, "ask_folder", dialog), self.running(str(self.album)) as page:
+            self.wait(lambda: page.status()["located"] == 1)
+            page.post("pick-folder", {})
+            self.assertTrue(in_dialog.wait(10))
+            self.assertEqual(app.main(["--quit"]), 1)
+            self.assertIn("folder window", self.errors[0])
+            self.assertEqual(page.status()["folder"], str(self.album))  # still running
+            close_dialog.set()
+            self.wait(lambda: not (self.data / "running.json").exists())
+        settings = json.loads((self.data / "settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(settings["folder"], str(self.album))       # the chosen folder is not opened
+        self.assertEqual(len(list(self.data.glob("*.sqlite"))), 1)
+
     def test_quit_while_choosing_a_folder_is_explained(self):
         self.data.mkdir(parents=True, exist_ok=True)
         (self.data / "running.json").write_text('{"url": null}')

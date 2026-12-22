@@ -37,6 +37,6 @@ Shows the photos of a folder and all its subfolders on one map in your browser. 
 
 ## Development
 
-Tests: `.venv\Scripts\python -m unittest discover tests`
+Tests: `.venv\Scripts\python -m unittest discover tests`. Before giving a zip to others, also run the manual tests in `docs/manual-tests.md`.
 
 PhotoMap is under the MIT licence, see `LICENSE`.

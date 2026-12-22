@@ -21,6 +21,8 @@ class FakeApp:
         self.picked = 0
         self.opened = []
         self.quits = 0
+        self.wakes = 0
+        self.choosing = False
 
     def pick_folder(self):
         self.picked += 1
@@ -30,6 +32,10 @@ class FakeApp:
 
     def quit(self):
         self.quits += 1
+        return not self.choosing
+
+    def wake(self):
+        self.wakes += 1
 
 
 class ChangingApp(FakeApp):
@@ -199,6 +205,21 @@ class ContentTests(ServerCase):
         self.assertEqual(self.ask("POST", "/api/open", {"folder": "C:\\x"})[0].status, 204)
         self.assertEqual(self.ask("POST", "/api/quit", {})[0].status, 204)
         self.assertEqual((self.app.picked, self.app.opened, self.app.quits), (1, ["C:\\x"], 1))
+        self.wait_for_wake()
+
+    def wait_for_wake(self):
+        """The program is woken after the answer has been sent."""
+        end = time.monotonic() + 5
+        while self.app.wakes < 1 and time.monotonic() < end:
+            time.sleep(0.01)
+        self.assertEqual(self.app.wakes, 1)
+
+    def test_quit_while_choosing_a_folder(self):
+        self.app.choosing = True
+        response, data = self.ask("POST", "/api/quit", {})
+        self.assertEqual((response.status, json.loads(data)), (202, {"choosing": True}))
+        self.assertEqual(self.app.quits, 1)
+        self.wait_for_wake()
 
     def test_bad_body_is_400(self):
         tag = self.session.tag

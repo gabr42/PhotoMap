@@ -309,8 +309,11 @@ class _Handler(BaseHTTPRequestHandler):
                 raise BadRequest("folder")
             self.app.open_folder(body["folder"])
         elif path == "/api/quit":
-            self._send(204)
-            self.app.quit()     # after the answer: the program may end at once
+            if self.app.quit():
+                self._send(204)
+            else:
+                self._send(202, json.dumps({"choosing": True}).encode(), "application/json")
+            self.app.wake()     # after the answer: the program may end at once
             return
         elif path == "/api/view":
             view = {name: _number(body, name) for name in ("lat", "lon", "zoom")}
